@@ -1,0 +1,114 @@
+name: Build RikkaHub Emoji17 APK
+
+on:
+  push:
+    branches:
+      - emoji17-3.4.0
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'jetbrains'
+          java-version: '21'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web-ui dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+
+      - name: Generate self-signed keystore and dummy google-services.json
+        run: |
+          keytool -genkeypair -v -keystore app/app.key -storetype PKCS12 \
+            -alias rikkahub -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass rikkahub123 -keypass rikkahub123 \
+            -dname "CN=RikkaHubEmoji17, OU=Personal, O=Personal, L=Local, S=Local, C=CN"
+
+          cat > local.properties << 'EOF'
+          storeFile=app.key
+          storePassword=rikkahub123
+          keyAlias=rikkahub
+          keyPassword=rikkahub123
+          EOF
+
+          cat > app/google-services.json << 'EOF'
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "rikkahub-emoji17-local",
+              "storage_bucket": "rikkahub-emoji17-local.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789012:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "me.rerere.rikkahub.emoji17"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyKeyForLocalBuildOnly000000000"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+
+      - name: Build arm64-v8a Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleGithubRelease -x uploadCrashlyticsMappingFileGithubRelease
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rikkahub-emoji17-apk
+          path: app/build/outputs/apk/github/release/*.apk
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: emoji17-3.4.0
+          name: RikkaHub+ 3.4.0 (Emoji 17 Built-in)
+          prerelease: true
+          files: |
+            app/build/outputs/apk/github/release/*.apk
